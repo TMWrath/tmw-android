@@ -8,7 +8,8 @@ import android.os.SystemClock
 import android.widget.ImageView
 
 /** Gallery only: demonstrate lock/unlock without changing the running wallpaper. */
-internal class LiveGalleryImage(context: Context, accent: Int?) : ImageView(context) {
+internal class LiveGalleryImage(context: Context, accent: Int?, lava: Boolean = false) : ImageView(context) {
+    private val lamp = if (lava) BeastLava(resources) else null
     private val aura = accent?.let { EdenAuraRenderer() }
     private val color = accent ?: EdenAuraContract.ACCENT
     private val blend = Paint(Paint.FILTER_BITMAP_FLAG)
@@ -33,7 +34,9 @@ internal class LiveGalleryImage(context: Context, accent: Int?) : ImageView(cont
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val elapsed = SystemClock.uptimeMillis() - started
-        if (aura != null) {
+        if (lamp != null) {
+            lamp.draw(canvas,0,0,width,height,elapsed/1000f,color)
+        } else if (aura != null) {
             val metrics = resources.displayMetrics
             val density = metrics.density * width / metrics.widthPixels.coerceAtLeast(1)
             aura.render(canvas, 0, 0, width, height,
@@ -44,7 +47,9 @@ internal class LiveGalleryImage(context: Context, accent: Int?) : ImageView(cont
             blend.alpha = lockOpacity(elapsed)
             if (blend.alpha > 0) canvas.drawBitmap(lock, imageMatrix, blend)
         }
-        if (visible && isAttachedToWindow) postInvalidateDelayed(EdenAuraContract.FRAME_MS)
+        if (visible && isAttachedToWindow) {
+            if (lamp != null) postInvalidateOnAnimation() else postInvalidateDelayed(EdenAuraContract.FRAME_MS)
+        }
     }
 }
 

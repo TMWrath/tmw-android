@@ -112,7 +112,8 @@ class WallpaperSettingsActivity : Activity() {
             gravity = android.view.Gravity.CENTER_VERTICAL
             setPadding(0,0,0,dp(8))
         }
-        header.addView(ImageView(this).apply {
+        if (selected == null) header.addView(menuButton(Section.WALLPAPERS, uiTheme.text), dp(48), dp(48))
+        else header.addView(ImageView(this).apply {
             setImageResource(R.drawable.beast)
             importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }, LinearLayout.LayoutParams(dp(27), dp(38)))
@@ -207,6 +208,8 @@ class WallpaperSettingsActivity : Activity() {
     private fun gridCell(item: BuiltInWallpaper): android.view.View {
         val cell = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val image = when {
+            item.animatedRenderer == BeastLava.ID -> LiveGalleryImage(this,
+                store.values(item)["theme_accent"] as? Int ?: BeastLava.COLOR, lava = true)
             item.animatedRenderer == "eden_aura" -> LiveGalleryImage(this,
                 store.values(item)["theme_accent"] as? Int ?: EdenAuraContract.ACCENT)
             item.lockedDrawableName != null -> LiveGalleryImage(this, null)
@@ -264,7 +267,7 @@ class WallpaperSettingsActivity : Activity() {
         }
         label(if (active) "Active on this device  /  $themeName" else "Preview only  /  $themeName")
         val sections = when (galleryTab) {
-            "animated" -> listOf("Live designs" to WallpaperGalleryCatalog.animated)
+            "animated" -> listOf("Live designs" to WallpaperGalleryCatalog.animated.filter { it.animatedRenderer != BeastLava.ID || android.os.Build.VERSION.SDK_INT >= 33 })
             "tiles" -> listOf("Patterns" to WallpaperGalleryCatalog.tiles)
             else -> listOf("Artwork" to WallpaperGalleryCatalog.presets)
         }
@@ -301,7 +304,8 @@ class WallpaperSettingsActivity : Activity() {
         label("Appearance",22f)
         if(item.animatedRenderer != null) {
             label("Accent color")
-            ThemeAccentPalette.colors.forEach { color ->
+            val colors = if (item.animatedRenderer == BeastLava.ID) listOf(BeastLava.COLOR) + ThemeAccentPalette.colors else ThemeAccentPalette.colors
+            colors.forEach { color ->
                 val hex = Integer.toHexString(color).takeLast(6).uppercase()
                 val selected = draft["theme_accent"] == color
                 val labelText = SpannableString("●  #$hex${if (selected) " · Selected" else ""}")
