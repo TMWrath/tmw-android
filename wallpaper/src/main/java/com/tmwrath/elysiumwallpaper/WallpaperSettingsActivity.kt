@@ -1,5 +1,10 @@
 package com.tmwrath.tmw
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
+import android.view.View
+import androidx.core.view.doOnPreDraw
 import android.app.Activity
 import android.app.WallpaperManager
 import android.content.ComponentName
@@ -22,6 +27,15 @@ class WallpaperSettingsActivity : Activity() {
     private var draftPreview: WallpaperDraftPreview? = null
     private var galleryTab = "static"
     private var generation = 0
+    private lateinit var stage: FrameLayout
+    private var gallery: LinearLayout? = null
+    private var galleryScroll: ScrollView? = null
+    private var origin: ImageView? = null
+    private var moving = false
+    private var backQueued = false
+    private var animator: ValueAnimator? = null
+    private var staleGallery = false
+    private var savedOffset = 0
     private var uiTheme = WallpaperUiTheme()
     private var settingsScroll: ScrollView? = null
     private val themeWorker = java.util.concurrent.Executors.newSingleThreadExecutor()
@@ -39,6 +53,8 @@ class WallpaperSettingsActivity : Activity() {
             val resolved = WallpaperUiTheme.load(this)
             runOnUiThread {
                 if (observingTheme && request == themeRequest && resolved != uiTheme) {
+                    if (moving) { themeHandler.postDelayed({ refreshTheme() }, 500); return@runOnUiThread }
+                    if (selected != null) staleGallery = true
                     uiTheme = resolved
                     val y = settingsScroll?.scrollY ?: 0
                     selected?.let { showDesign(it, false) } ?: showGallery()
@@ -77,6 +93,11 @@ class WallpaperSettingsActivity : Activity() {
         window.statusBarColor = Color.TRANSPARENT
         window.navigationBarColor = Color.TRANSPARENT
         if (android.os.Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
+        stage = object : FrameLayout(this) {
+            override fun dispatchTouchEvent(event: android.view.MotionEvent) = moving || super.dispatchTouchEvent(event)
+        }
+        setContentView(stage)
+        savedOffset = state?.getInt("gallery_offset") ?: 0
         store = WallpaperSettingsStore(this)
         store.ensureDefault()
         galleryTab = state?.getString("gallery_tab") ?: "static"
@@ -90,9 +111,10 @@ class WallpaperSettingsActivity : Activity() {
     override fun onSaveInstanceState(out: Bundle) {
         super.onSaveInstanceState(out)
         out.putString("gallery_tab", galleryTab)
+        out.putInt("gallery_offset", galleryScroll?.scrollY ?: savedOffset)
         selected?.let { out.putString("design",it.drawableName); out.putString("draft",JSONObject(draft).toString()) }
     }
-    override fun onDestroy() { generation++; previews.shutdownNow(); themeWorker.shutdownNow(); super.onDestroy() }
+    override fun onDestroy() { animator?.removeAllListeners(); animator?.cancel(); generation++; previews.shutdownNow(); themeWorker.shutdownNow(); super.onDestroy() }
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
     private val regular by lazy { android.graphics.Typeface.createFromAsset(assets, "fonts/Tinos-Regular.ttf") }
     private fun copyView() = TextView(this).apply { typeface = regular }
@@ -101,11 +123,11 @@ class WallpaperSettingsActivity : Activity() {
         setStroke(dp(1), uiTheme.stroke)
     }
     private fun page(title: String) {
-        generation++
+        if (selected == null) generation++
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(18),dp(12),dp(18),dp(18))
-            setBackgroundColor(uiTheme.overlay)
+            stage.setBackgroundColor(uiTheme.overlay)
         }
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -132,7 +154,7 @@ class WallpaperSettingsActivity : Activity() {
             background = android.graphics.drawable.RippleDrawable(
                 android.content.res.ColorStateList.valueOf(0x22ffffff), panel(), null)
             isFocusable = true
-            setOnClickListener { if (selected == null) finish() else showGallery() }
+            setOnClickListener { if (selected == null) finish() else returnToGallery() }
         }, LinearLayout.LayoutParams(dp(68), dp(48)))
         list = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -175,7 +197,22 @@ class WallpaperSettingsActivity : Activity() {
             root.addView(tabs, LinearLayout.LayoutParams(-1, -2))
         }
         root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
-        setContentView(root)
+        if (selected == null) {
+            stage.removeAllViews()
+            gallery = root
+            galleryScroll = scroll
+            staleGallery = false
+            origin = null
+            draftPreview = null
+            if (savedOffset > 0) {
+                val offset = savedOffset
+                scroll.doOnPreDraw { scroll.scrollTo(0, offset) }
+                savedOffset = 0
+            }
+        } else if (stage.childCount > 0 && stage.getChildAt(stage.childCount - 1) !== gallery) {
+            stage.removeViewAt(stage.childCount - 1)
+        }
+        stage.addView(root)
         androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
             val bars = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars() or
                 androidx.core.view.WindowInsetsCompat.Type.displayCutout())
@@ -227,7 +264,7 @@ class WallpaperSettingsActivity : Activity() {
             background = panel()
             clipToOutline = true
             isClickable = true; isFocusable = true
-            setOnClickListener { showDesign(item) }
+            setOnClickListener { openDesign(item, this) }
         }
         cell.addView(image, LinearLayout.LayoutParams(-1, dp(184)))
         cell.addView(copyView().apply {
@@ -236,7 +273,7 @@ class WallpaperSettingsActivity : Activity() {
             gravity = android.view.Gravity.CENTER
             setPadding(dp(6),dp(8),dp(6),dp(8))
             isClickable = true; isFocusable = true
-            setOnClickListener { showDesign(item) }
+            setOnClickListener { openDesign(item, image) }
         }, LinearLayout.LayoutParams(-1, -2))
         if (item.animatedRenderer == null) {
             val ticket = generation
@@ -263,6 +300,103 @@ class WallpaperSettingsActivity : Activity() {
         }
         return cell
     }
+    private fun openDesign(item: BuiltInWallpaper, image: ImageView) {
+        if (moving || selected != null) return
+        moving = true
+        origin = image
+        gallery?.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        showDesign(item)
+        val editor = stage.getChildAt(stage.childCount - 1)
+        editor.alpha = 0f
+        editor.doOnPreDraw {
+            if (!isDestroyed) animateDesign(true)
+        }
+    }
+
+    private fun returnToGallery() {
+        if (moving) { backQueued = true; return }
+        if (gallery == null || origin == null) { showGallery(); return }
+        moving = true
+        animateDesign(false)
+    }
+
+    @Deprecated("Activity back dispatch")
+    override fun onBackPressed() {
+        if (selected != null) returnToGallery() else super.onBackPressed()
+    }
+
+    private fun animateDesign(opening: Boolean) {
+        val grid = requireNotNull(gallery)
+        val tile = requireNotNull(origin)
+        val preview = requireNotNull(draftPreview)
+        val editor = stage.getChildAt(stage.childCount - 1) as LinearLayout
+        grid.visibility = View.VISIBLE
+        editor.alpha = 1f
+        val visible = opening || preview.getGlobalVisibleRect(android.graphics.Rect())
+        val flight = if (visible) WallpaperFlight(stage, tile, preview) else null
+        if (flight != null) {
+            tile.visibility = View.INVISIBLE
+            preview.visibility = View.INVISIBLE
+            stage.overlay.add(flight)
+            flight.layout(0, 0, stage.width, stage.height)
+        }
+        val drop = dp(22)
+        fun pose(t: Float) {
+            val frame = coverFrame(t)
+            grid.alpha = frame.grid
+            flight?.travel = frame.travel
+            for (i in 0 until editor.childCount - 1) editor.getChildAt(i).alpha = frame.panel
+            if (!visible) preview.alpha = frame.panel
+            for (i in 1 until list.childCount) {
+                val reveal = if (i <= 2) frame.panel else frame.words
+                list.getChildAt(i).apply {
+                    alpha = reveal
+                    translationY = -drop * (1f - reveal)
+                }
+            }
+        }
+        fun finishMotion() {
+            if (flight != null) stage.overlay.remove(flight)
+            tile.visibility = View.VISIBLE
+            preview.visibility = View.VISIBLE
+            moving = false
+            animator = null
+            val queued = backQueued
+            backQueued = false
+            if (opening) {
+                grid.visibility = View.INVISIBLE
+                if (queued) returnToGallery()
+            } else {
+                stage.removeView(editor)
+                grid.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+                settingsScroll = galleryScroll
+                list = requireNotNull(galleryScroll).getChildAt(0) as LinearLayout
+                selected = null
+                draftPreview = null
+                origin = null
+                if (staleGallery) {
+                    savedOffset = galleryScroll?.scrollY ?: 0
+                    showGallery()
+                }
+            }
+        }
+        val start = if (opening) 0f else 1f
+        val end = 1f - start
+        if (android.os.Build.VERSION.SDK_INT >= 26 && !ValueAnimator.areAnimatorsEnabled()) {
+            pose(end); finishMotion(); return
+        }
+        pose(start)
+        animator = ValueAnimator.ofFloat(start, end).apply {
+            duration = if (opening) 480L else 360L
+            interpolator = android.view.animation.LinearInterpolator()
+            addUpdateListener { pose(it.animatedValue as Float) }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) = finishMotion()
+            })
+        }
+        animator?.start()
+    }
+
     private fun showGallery() {
         selected = null
         page("Wallpapers")
@@ -336,6 +470,7 @@ class WallpaperSettingsActivity : Activity() {
         } else label("Lock-aware design: illuminated at home, dark on the lock screen. Android controls which screens receive this wallpaper.")
         button("Reset this design's draft") { draft = store.defaults(item).toMutableMap(); showDesign(item,false) }
         button("Save design settings") {
+            staleGallery = true
             store.save(item.drawableName,draft)
             if(store.active.getString("design_id",null) == item.drawableName) store.select(draft)
             toast("Settings saved" )

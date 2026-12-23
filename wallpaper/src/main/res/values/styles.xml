@@ -1,10 +1,13 @@
 <resources>
     <string name="wallpaper_description">Elysium designs, animated atmosphere, and lock-aware artwork.</string>
-    <style name="WallpaperTheme" parent="android:style/Theme.Material.NoActionBar">
+    <style name="WallpaperTheme" parent="WallpaperThemeBase" />
+    <style name="WallpaperThemeBase" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:fontFamily">serif</item>
         <item name="android:colorAccent">#C7CAD2</item>
+        <item name="android:colorControlHighlight">#32C7CAD2</item>
+        <item name="android:textColorHighlight">#55C7CAD2</item>
         <item name="android:windowLightStatusBar">false</item>
-        <item name="android:windowLightNavigationBar">false</item>
+
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowShowWallpaper">false</item>

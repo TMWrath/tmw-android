@@ -28,6 +28,7 @@ object WallpaperGalleryCatalog {
         BuiltInWallpaper("Pretty Love", "wallpaper_wrath_pretty_love", false),
         BuiltInWallpaper("Scarlet in Gray", "wallpaper_wrath_scarlet_in_gray", false),
         BuiltInWallpaper("Dunes", "wallpaper_wrath_dunes", false),
+        BuiltInWallpaper("Hidden Garden", "wallpaper_wrath_hidden_garden", false),
         BuiltInWallpaper("Pain", "wallpaper_wrath_pain", false),
         BuiltInWallpaper("Nuclear", "wallpaper_wrath_nuclear", false),
         BuiltInWallpaper("Stock", "wallpaper_wrath_stock", false),

@@ -1,0 +1,6 @@
+<resources>
+    <declare-styleable name="PageMotion">
+        <attr name="android:activityOpenEnterAnimation" />
+        <attr name="android:activityOpenExitAnimation" />
+    </declare-styleable>
+</resources>

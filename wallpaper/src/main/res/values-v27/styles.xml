@@ -1,0 +1,5 @@
+<resources>
+    <style name="WallpaperTheme" parent="WallpaperThemeBase">
+        <item name="android:windowLightNavigationBar">false</item>
+    </style>
+</resources>

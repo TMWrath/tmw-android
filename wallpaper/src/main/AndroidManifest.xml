@@ -12,8 +12,8 @@
     <application android:allowBackup="false" android:label="T.M. Wrath" android:icon="@drawable/ic_wallpaper" android:roundIcon="@drawable/ic_wallpaper" android:theme="@style/WallpaperTheme">
         <activity android:name=".WallpaperSettingsActivity" android:exported="true" />
         <activity android:name=".AppUpdatesActivity" android:exported="false" />
+        <activity android:name=".MusicActivity" android:exported="false" />
         <activity android:name=".WritingsActivity" android:exported="false" />
-        <activity android:name=".ReadingActivity" android:exported="false" />
         <activity android:name=".ProjectsActivity" android:exported="false" />
         <activity android:name=".HomeActivity" android:exported="true">
             <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
