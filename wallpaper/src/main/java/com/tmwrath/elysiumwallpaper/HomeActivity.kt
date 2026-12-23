@@ -13,6 +13,7 @@ internal enum class Section(val label: String, val screen: Class<out Activity>) 
     HOME("Home", HomeActivity::class.java),
     PROJECTS("Projects", ProjectsActivity::class.java),
     WALLPAPERS("Wallpapers", WallpaperSettingsActivity::class.java),
+    WRITINGS("Writings", WritingsActivity::class.java),
     UPDATES("App updates", AppUpdatesActivity::class.java)
 }
 
@@ -90,6 +91,48 @@ internal val githubProjects = listOf(
     "Spire" to "A place to write, link notes and keep track of the work behind them. I can take my writing offline and keep it in Markdown.",
 )
 
+private fun Activity.bookAction(label: String, action: () -> Unit) = copy(label,21).apply {
+    minimumHeight = px(60)
+    gravity = Gravity.CENTER
+    isFocusable = true
+    setBackgroundResource(android.R.drawable.list_selector_background)
+    setOnClickListener { action() }
+    layoutParams = LinearLayout.LayoutParams(-1,-2)
+}
+
+class ReadingActivity : PortfolioActivity()
+class WritingsActivity : PortfolioActivity() {
+    fun saveBook() {
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/pdf"
+            putExtra(Intent.EXTRA_TITLE, "is-just-words.pdf")
+        }
+        try {
+            startActivityForResult(intent, 412)
+        } catch (_: android.content.ActivityNotFoundException) {
+            Toast.makeText(this,"No file picker available",Toast.LENGTH_LONG).show()
+        }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != 412 || resultCode != RESULT_OK) return
+        val destination = data?.data ?: return
+        val app = applicationContext
+        kotlin.concurrent.thread {
+            val saved = runCatching {
+                app.assets.open("books/is-just-words.pdf").use { input ->
+                    checkNotNull(app.contentResolver.openOutputStream(destination,"wt")).use { input.copyTo(it) }
+                }
+            }.isSuccess
+            runOnUiThread {
+                Toast.makeText(app, if (saved) "PDF saved" else "Could not save PDF. Try another location.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+}
+
 class ProjectsActivity : PortfolioActivity()
 class HomeActivity : PortfolioActivity()
 class AppUpdatesActivity : PortfolioActivity()
@@ -100,6 +143,7 @@ abstract class PortfolioActivity : UpdateHost() {
         val home = this is HomeActivity
         val section = when (this) {
             is HomeActivity -> Section.HOME
+            is WritingsActivity, is ReadingActivity -> Section.WRITINGS
             is AppUpdatesActivity -> Section.UPDATES
             else -> Section.PROJECTS
         }
@@ -136,10 +180,37 @@ abstract class PortfolioActivity : UpdateHost() {
                 gravity = Gravity.CENTER
                 setPadding(0,0,0,px(36))
             })
-            for (item in listOf(Section.PROJECTS, Section.WALLPAPERS)) {
+            for (item in listOf(Section.PROJECTS, Section.WALLPAPERS, Section.WRITINGS)) {
                 page.addView(line(),-1,1)
                 page.addView(link(item))
             }
+        } else if (this is WritingsActivity) {
+            page.addView(ImageView(this).apply {
+                setImageResource(R.drawable.words_cover)
+                scaleType = ImageView.ScaleType.FIT_CENTER
+            }, -1, px(252))
+            page.addView(copy("is just words...", 32).apply { setPadding(0,px(24),0,px(6)) })
+            page.addView(copy("Tyler Melton", 18, MUTED).apply { setPadding(0,0,0,px(26)) })
+            page.addView(line(), -1, 1)
+            page.addView(bookAction("Read") { startActivity(Intent(this, ReadingActivity::class.java)) })
+            page.addView(line(), -1, 1)
+            page.addView(bookAction("Download PDF") { saveBook() })
+        } else if (this is ReadingActivity) {
+            page.gravity = Gravity.START
+            page.addView(bookAction("‹  Writings") { finish() })
+            val chapters = assets.open("books/is-just-words.txt").bufferedReader().use { it.readText() }.split("\n\n\n")
+            chapters.forEach { chapter ->
+                val (title, subtitle, body) = chapter.split('\n', limit = 3)
+                page.addView(line(),-1,1)
+                page.addView(copy(title,28).apply { setPadding(0,px(36),0,px(6)) })
+                page.addView(copy(subtitle,18,MUTED))
+                page.addView(copy(body.trim(),20).apply {
+                    setPadding(0,px(26),0,px(42))
+                    setLineSpacing(0f,1.38f)
+                    setTextIsSelectable(true)
+                })
+            }
+            page.addView(bookAction("‹  Writings") { finish() })
         } else if (section == Section.UPDATES) {
             page.gravity = Gravity.START
             page.addView(copy(selfApp.name,32).apply { setPadding(0,0,0,px(16)) })
@@ -161,6 +232,7 @@ abstract class PortfolioActivity : UpdateHost() {
         }
         page.addView(line(),-1,1)
         root.addView(ScrollView(this).apply {
+            id = android.R.id.list
             isFillViewport = true
             isVerticalScrollBarEnabled = false
             addView(page)

@@ -16,9 +16,9 @@ class PortfolioTest {
         assertTrue(File("src/main/res/xml/elysium_wallpaper.xml").readText().contains("com.tmwrath.tmw.WallpaperSettingsActivity"))
     }
     @Test fun menuDestinationsMatchRegisteredScreens() {
-        assertEquals(listOf("Home", "Projects", "Wallpapers", "App updates"), Section.values().map { it.label })
+        assertEquals(listOf("Home", "Projects", "Wallpapers", "Writings", "App updates"), Section.values().map { it.label })
         val manifest = File("src/main/AndroidManifest.xml").readText()
         Section.values().forEach { assertTrue(manifest.contains("." + it.screen.simpleName + "\"")) }
-        assertEquals(4, Section.values().map { it.screen }.distinct().size)
+        assertEquals(5, Section.values().map { it.screen }.distinct().size)
     }
 }
