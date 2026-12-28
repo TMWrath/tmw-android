@@ -11,15 +11,24 @@ import java.net.URL
 import java.security.MessageDigest
 import javax.net.ssl.HttpsURLConnection
 
-internal data class Project(val name: String, val repo: String, val id: String)
+internal data class Project(val name: String, val repo: String, val id: String, val signer: String? = null)
 internal val Project.githubUrl: String get() = "https://github.com/TMWrath/$repo"
 internal val selfApp = Project("T.M. Wrath", "tmw-android", "com.tmwrath.tmw")
 internal val catalog = listOf(
     selfApp,
     Project("Elysium Home", "Elysium-Home", "com.tmwrath.elysiumhome"),
     Project("EvoKB", "EvoKB", "com.tmwrath.evokb"),
-    Project("Spire", "Spire", "com.tmwrath.spire")
+    Project("Spire", "Spire", "com.tmwrath.spire"),
+    Project("edenAudio", "edenAudio-releases", "com.tmwrath.edenaudio",
+        "4e3b4ea83c19566c596d612d0e7c74f2f5eb5b6712664ccbaa6e01ffbe94e973")
 )
+internal fun Project.acceptsSigner(digest: String?) = signer == null || signer == digest
+internal fun Project.acceptsPackage(info: PackageInfo): Boolean {
+    if (signer == null) return true
+    val bytes = info.signatures?.singleOrNull()?.toByteArray() ?: return false
+    return acceptsSigner(MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) })
+}
+
 internal data class Release(val project: Project, val version: String, val url: String, val digest: String, val size: Long, val published: String)
 
 private fun versionKey(value: String): List<Long>? {
@@ -130,7 +139,7 @@ internal fun Context.checkedApk(r: Release, progress: (Int) -> Unit): File {
         check(!info.versionName.isNullOrBlank() && newer(info.versionName!!, local.versionName.orEmpty()))
         check(versionKey(info.versionName!!) == versionKey(r.version))
     }
-    val signed = signatures.isNotEmpty() && (local == null || signatures.toSet() == local.signatures.orEmpty().toSet())
+    val signed = r.project.acceptsPackage(info) && signatures.isNotEmpty() && (local == null || signatures.toSet() == local.signatures.orEmpty().toSet())
     check(info.applicationInfo?.minSdkVersion?.let { it <= Build.VERSION.SDK_INT } == true)
     check(eligible(r.project.id,info.packageName,PackageInfoCompat.getLongVersionCode(info),local?.let { PackageInfoCompat.getLongVersionCode(it) },signed))
     return file

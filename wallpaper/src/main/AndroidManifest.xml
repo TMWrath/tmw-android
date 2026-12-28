@@ -7,6 +7,7 @@
     <queries>
         <package android:name="com.tmwrath.evokb" />
         <package android:name="com.tmwrath.spire" />
+        <package android:name="com.tmwrath.edenaudio" />
         <package android:name="com.tmwrath.elysiumhome" />
         <provider android:authorities="com.tmwrath.elysiumhome.theme" /></queries>
     <application android:allowBackup="false" android:label="T.M. Wrath" android:icon="@drawable/ic_wallpaper" android:roundIcon="@drawable/ic_wallpaper" android:theme="@style/WallpaperTheme">

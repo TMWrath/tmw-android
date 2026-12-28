@@ -33,7 +33,7 @@ class UpdateJob : JobService() {
             try {
                 for (p in catalog) {
                     if (Thread.currentThread().isInterrupted || !onlinePermission() || !prefs.getBoolean("enabled",false) || !alertsAllowed()) break
-                    val local = installed(p)?.versionName ?: continue
+                    val local = installed(p)?.takeIf { p.acceptsPackage(it) }?.versionName ?: continue
                     val release = runCatching { latest(p) }.getOrNull() ?: continue
                     if (!newer(release.version,local) || prefs.getString(p.id,null) == release.digest) continue
                     if (Thread.currentThread().isInterrupted || !prefs.getBoolean("enabled",false)) break
@@ -153,6 +153,11 @@ open class UpdateHost : Activity() {
             val current = installed(p)
             val local = current?.versionName
             val prefix = local?.let { "Installed $it  ·  " }.orEmpty()
+            if (current != null && !p.acceptsPackage(current)) {
+                status.text = prefix + "Different signing key. This copy can’t be updated in place. Back up your settings before switching."
+                action.visibility = View.GONE
+                return@forEach
+            }
             if (!onlinePermission()) {
                 status.text = prefix + "Network access is off"
                 action.visibility = View.VISIBLE

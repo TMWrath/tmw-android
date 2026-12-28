@@ -110,6 +110,7 @@ internal val githubProjects = listOf(
     "Elysium Home" to "I wanted my wallpaper to be the first thing I saw when I picked up my phone. Sideblade keeps my apps a swipe away, off the canvas.",
     "EvoKB" to "An Android keyboard built around privacy. Typing, dictation and proofreading stay on the device.",
     "Spire" to "A place to write, link notes and keep track of the work behind them. I can take my writing offline and keep it in Markdown.",
+    "edenAudio" to "A music player for my own library, with radio, podcasts, an equalizer and live visualizers.",
 )
 
 private fun Activity.bookAction(label: String, action: () -> Unit) = copy(label,21).apply {

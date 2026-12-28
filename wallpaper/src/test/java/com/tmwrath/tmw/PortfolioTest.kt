@@ -6,15 +6,27 @@ import java.io.File
 
 class PortfolioTest {
     @Test fun showcaseIsLimitedToSelectedGitHubProjects() {
-        assertEquals(listOf("Elysium Home", "EvoKB", "Spire"), githubProjects.map { it.first })
+        assertEquals(listOf("Elysium Home", "EvoKB", "Spire", "edenAudio"), githubProjects.map { it.first })
     }
 
     @Test fun projectLinksOpenRepositoryRoots() {
         assertEquals(listOf(
             "https://github.com/TMWrath/Elysium-Home",
             "https://github.com/TMWrath/EvoKB",
-            "https://github.com/TMWrath/Spire"
+            "https://github.com/TMWrath/Spire",
+            "https://github.com/TMWrath/edenAudio-releases"
         ), githubProjects.map { (name, _) -> catalog.single { it.name == name }.githubUrl })
+    }
+
+    @Test fun edenUsesPublicBinariesAndOnlyTheOfficialSigner() {
+        val app = catalog.single { it.id == "com.tmwrath.edenaudio" }
+        assertEquals("edenAudio", app.name)
+        assertTrue(File("src/main/AndroidManifest.xml").readText().contains("<package android:name=\"${app.id}\""))
+        assertTrue(allowed(app.repo, "${app.githubUrl}/releases/download/v0.9.18/edenAudio.apk"))
+        assertFalse(allowed(app.repo, "https://github.com/TMWrath/edenAudio/releases/download/v0.9.18/edenAudio.apk"))
+        assertTrue(app.acceptsSigner("4e3b4ea83c19566c596d612d0e7c74f2f5eb5b6712664ccbaa6e01ffbe94e973"))
+        assertFalse(app.acceptsSigner(null))
+        assertFalse(app.acceptsSigner("0".repeat(64)))
     }
 
     @Test fun launcherAndSystemSettingsAreSeparate() {
