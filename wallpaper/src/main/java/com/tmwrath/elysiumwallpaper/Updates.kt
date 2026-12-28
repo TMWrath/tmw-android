@@ -119,7 +119,7 @@ open class UpdateHost : Activity() {
             Toast.makeText(this,"Open App info → Permissions → Network to allow update checks.",Toast.LENGTH_LONG).show()
         }
     }
-    internal fun addRelease(parent: LinearLayout,p: Project) {
+    internal fun addRelease(parent: LinearLayout,p: Project, showGitHub: Boolean = false) {
         val status = TextView(this).apply {
             setTextColor(0xffc2c2cc.toInt()); textSize = 15f
             setPadding(0,0,0,dpForUpdates(12))
@@ -127,6 +127,17 @@ open class UpdateHost : Activity() {
         val action = button().apply { visibility = View.GONE }
         rows[p] = status to action
         parent.addView(status,-1,-2)
+        if (showGitHub) parent.addView(button().apply {
+            text = "View on GitHub"
+            contentDescription = "View ${p.name} on GitHub"
+            setOnClickListener {
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(p.githubUrl)))
+                } catch (_: ActivityNotFoundException) {
+                    Toast.makeText(context, "No browser available to open GitHub", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dpForUpdates(12) })
         parent.addView(action,LinearLayout.LayoutParams(-1,-2).apply { bottomMargin = dpForUpdates(18) })
     }
     override fun onResume() {

@@ -12,6 +12,7 @@ import java.security.MessageDigest
 import javax.net.ssl.HttpsURLConnection
 
 internal data class Project(val name: String, val repo: String, val id: String)
+internal val Project.githubUrl: String get() = "https://github.com/TMWrath/$repo"
 internal val selfApp = Project("T.M. Wrath", "tmw-android", "com.tmwrath.tmw")
 internal val catalog = listOf(
     selfApp,

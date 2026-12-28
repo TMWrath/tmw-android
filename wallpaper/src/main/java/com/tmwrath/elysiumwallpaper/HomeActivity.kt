@@ -132,26 +132,145 @@ class WritingsActivity : PortfolioActivity() {
 
     @Deprecated("Activity back dispatch")
     override fun onBackPressed() {
-        if (book.reading) book.turn(false) else super.onBackPressed()
+        if (book.reading) closeReader() else super.onBackPressed()
     }
 
+    private fun closeReader() { stopReading(); book.turn(false) }
+    private var narration: android.media.MediaPlayer? = null
+    private var listen: TextView? = null
+    private fun stopReading() {
+        narration?.release()
+        narration = null
+        listen?.text = "Listen"
+    }
+    override fun onStop() {
+        stopReading()
+        super.onStop()
+    }
+    private fun playSection(offset: Int = -1) {
+        try {
+            val player = narration ?: android.media.MediaPlayer().also { p ->
+                narration = p
+                assets.openFd("books/is-just-words.mp3").use { p.setDataSource(it.fileDescriptor, it.startOffset, it.length) }
+                p.setOnCompletionListener { stopReading() }
+                p.setOnErrorListener { _, _, _ -> stopReading(); true }
+                p.prepare()
+            }
+            if (offset >= 0) player.seekTo(offset)
+            if (offset < 0 && player.isPlaying) {
+                player.pause(); listen?.text = "Resume"
+            } else {
+                player.start(); listen?.text = "Pause"
+            }
+        } catch (e: Exception) {
+            stopReading()
+            Toast.makeText(this, "Unable to play audiobook", Toast.LENGTH_SHORT).show()
+        }
+    }
     internal fun readerCanvas(): ScrollView {
         val page = pageColumn()
         page.gravity = Gravity.START
-        page.addView(bookAction("‹  Writings") { book.turn(false) })
+        page.addView(bookAction("‹  Writings") { closeReader() })
         val chapters = assets.open("books/is-just-words.txt").bufferedReader().use { it.readText() }.split("\n\n\n")
-        chapters.forEach { chapter ->
+        page.addView(copy("...is just words",32).apply { setPadding(0,px(24),0,px(6)) })
+        page.addView(copy("Tyler Melton",20))
+        page.addView(copy("© T.M. Wrath - Tyler Melton · First Edition",15,MUTED).apply { setPadding(0,px(8),0,px(16)) })
+        listen = bookAction("Listen") { playSection() }
+        page.addView(listen)
+        val starts = intArrayOf(0, 4389, 16431, 28532, 110314, 169111, 224535, 272105, 302172, 311823)
+        val names = listOf("Book title", "Dedication", "Introduction") + chapters.drop(1).map { it.substringBefore('\n') } + listOf("Thank you", "About the author")
+        page.addView(bookAction("Select section") {
+            android.app.AlertDialog.Builder(this).setTitle("Listen from").setItems(names.toTypedArray()) { _, i -> playSection(starts[i]) }.show()
+        })
+        page.addView(copy("Contents",24).apply { setPadding(0,px(24),0,px(10)) })
+        page.addView(copy(names.drop(1).joinToString("  ·  "),17,MUTED).apply { setLineSpacing(0f,1.35f) })
+        val dedication = assets.open("books/dedication.txt").bufferedReader().use { it.readText() }.trim().split("\n\n")
+        page.addView(copy("Dedication",28).apply {
+            gravity = Gravity.CENTER
+            setPadding(0,px(40),0,px(18))
+        },-1,-2)
+        page.addView(View(this).apply { setBackgroundColor(0xFF9E7A4D.toInt()) },
+            LinearLayout.LayoutParams(px(42),px(1)).apply { gravity = Gravity.CENTER_HORIZONTAL })
+        dedication.forEachIndexed { i, part ->
+            val last = i == dedication.lastIndex
+            page.addView(copy(part, if (last) 23 else 20).apply {
+                gravity = Gravity.CENTER
+                if (!last) setTypeface(typeface, Typeface.ITALIC)
+                setLineSpacing(0f,1.3f)
+                setTextIsSelectable(true)
+                setPadding(0,px(if (i == 1) 18 else 44),0,px(if (last) 48 else 0))
+            },-1,-2)
+        }
+        page.addView(line(),-1,1)
+        page.addView(copy(chapters.first(),20).apply {
+            gravity = Gravity.CENTER
+            setPadding(0,px(32),0,px(42))
+            setLineSpacing(0f,1.38f)
+            setTextIsSelectable(true)
+        })
+        val numerals = listOf("I", "II", "III", "IV", "V")
+        chapters.drop(1).forEachIndexed { index, chapter ->
             val (title, subtitle, body) = chapter.split('\n', limit = 3)
             page.addView(line(),-1,1)
-            page.addView(copy(title,28).apply { setPadding(0,px(36),0,px(6)) })
-            page.addView(copy(subtitle,18,MUTED))
-            page.addView(copy(body.trim(),20).apply {
+            page.addView(copy(numerals[index],17,MUTED).apply { setPadding(0,px(36),0,0) })
+            page.addView(copy(title,28).apply { setPadding(0,px(8),0,px(6)) })
+            if (subtitle.isNotBlank()) page.addView(copy(subtitle,18,MUTED))
+            val prose = body.trim().removeSuffix("... is just words").trimEnd()
+            val close = if (title == "End") prose.substringAfterLast("\n\n", "") else ""
+            val text = if (close.isEmpty()) prose else prose.substringBeforeLast("\n\n").replace("\nI sit and remain", "\n\nI sit and remain")
+            page.addView(copy(text,20).apply {
                 setPadding(0,px(26),0,px(42))
                 setLineSpacing(0f,1.38f)
                 setTextIsSelectable(true)
             })
+            if (close.isNotEmpty()) page.addView(copy(close,20).apply {
+                gravity = Gravity.CENTER
+                setPadding(0,px(64),0,px(64))
+                setLineSpacing(0f,1.38f)
+                setTextIsSelectable(true)
+            }, -1, -2)
         }
-        page.addView(bookAction("‹  Writings") { book.turn(false) })
+        page.addView(copy("... is just words", 24).apply {
+            gravity = Gravity.CENTER
+            setTypeface(typeface, Typeface.ITALIC)
+            setPadding(0,px(88),0,px(88))
+        }, -1, -2)
+        page.addView(line(), -1, 1)
+        page.addView(ImageView(this).apply {
+            setImageResource(R.drawable.beast)
+            contentDescription = "Beast"
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setPadding(0,px(72),0,px(36))
+        }, -1, px(216))
+        val outro = assets.open("books/outro.txt").bufferedReader().use { it.readText() }.trim().split("\n\n")
+        outro.forEachIndexed { i, part ->
+            page.addView(copy(part, if (i == 0) 21 else 19).apply {
+                gravity = Gravity.CENTER
+                setLineSpacing(0f, 1.25f)
+                if (i == 2) setTypeface(typeface, Typeface.ITALIC)
+                setTextIsSelectable(true)
+                setPadding(0,0,0,px(if (i == 2) 72 else 24))
+            }, -1, -2)
+        }
+        page.addView(line(), -1, 1)
+        page.addView(copy("About the author",28).apply { setPadding(0,px(36),0,px(24)) })
+        val bio = assets.open("books/about.txt").bufferedReader().use { it.readText() }
+        page.addView(copy(bio,20).apply { setLineSpacing(0f,1.38f); setTextIsSelectable(true); setPadding(0,0,0,px(32)) })
+        fun website() {
+            try { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://tmwrath.com/"))) }
+            catch (_: android.content.ActivityNotFoundException) { Toast.makeText(this,"tmwrath.com",Toast.LENGTH_SHORT).show() }
+        }
+        page.addView(ImageView(this).apply {
+            setImageBitmap(assets.open("books/website.png").use { android.graphics.BitmapFactory.decodeStream(it) })
+            contentDescription = "Open tmwrath.com"
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setOnClickListener { website() }
+        }, -1, px(156))
+        page.addView(copy("tmwrath.com",19).apply { gravity = Gravity.CENTER; setPadding(0,px(10),0,px(20)); setOnClickListener { website() } }, -1, -2)
+        page.addView(copy("Once again the plate is empty.......",19).apply {
+            gravity = Gravity.CENTER; setTypeface(typeface, Typeface.ITALIC); setPadding(0,px(40),0,px(64))
+        }, -1, -2)
+        page.addView(bookAction("‹  Writings") { closeReader() })
         page.addView(line(), -1, 1)
         return ScrollView(this).apply {
             id = R.id.book_reader
@@ -290,14 +409,14 @@ abstract class PortfolioActivity : UpdateHost() {
             }
         } else if (this is WritingsActivity) {
             artwork = ImageView(this).apply {
-                contentDescription = "Read is just words..."
+                contentDescription = "Read ...is just words"
                 isFocusable = true
                 setOnClickListener { book.turn(true) }
                 setImageResource(R.drawable.words_cover)
                 scaleType = ImageView.ScaleType.FIT_CENTER
             }
             page.addView(artwork, -1, px(252))
-            page.addView(copy("is just words...", 32).apply { setPadding(0,px(24),0,px(6)) })
+            page.addView(copy("...is just words", 32).apply { setPadding(0,px(24),0,px(6)) })
             page.addView(copy("Tyler Melton", 18, MUTED).apply { setPadding(0,0,0,px(16)) })
             page.addView(wordsActions(), -2, -2)
             page.addView(line(), -1, 1)
@@ -362,7 +481,7 @@ abstract class PortfolioActivity : UpdateHost() {
                 page.addView(line(),-1,1)
                 page.addView(copy(name,24).apply { setPadding(0,px(20),0,px(7)) })
                 page.addView(copy(description,17,MUTED).apply { setPadding(0,0,0,px(12)) })
-                addRelease(page,catalog.single { it.name == name })
+                addRelease(page, catalog.single { it.name == name }, showGitHub = true)
             }
         }
         page.addView(line(),-1,1)

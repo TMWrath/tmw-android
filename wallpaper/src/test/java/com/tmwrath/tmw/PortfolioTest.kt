@@ -9,6 +9,14 @@ class PortfolioTest {
         assertEquals(listOf("Elysium Home", "EvoKB", "Spire"), githubProjects.map { it.first })
     }
 
+    @Test fun projectLinksOpenRepositoryRoots() {
+        assertEquals(listOf(
+            "https://github.com/TMWrath/Elysium-Home",
+            "https://github.com/TMWrath/EvoKB",
+            "https://github.com/TMWrath/Spire"
+        ), githubProjects.map { (name, _) -> catalog.single { it.name == name }.githubUrl })
+    }
+
     @Test fun launcherAndSystemSettingsAreSeparate() {
         val manifest = File("src/main/AndroidManifest.xml").readText()
         val launcher = manifest.substringBefore("android.intent.category.LAUNCHER").substringAfterLast("<activity ")
