@@ -86,6 +86,43 @@ class WallpaperSettingsActivity : Activity() {
     }
     private val previews = java.util.concurrent.Executors.newSingleThreadExecutor()
     private val pending by lazy { getSharedPreferences("wallpaper_pending",MODE_PRIVATE) }
+    private val picking get() = intent.action == android.content.Intent.ACTION_GET_CONTENT
+    private fun returnArtwork(item: BuiltInWallpaper) {
+        moving = true
+        Thread {
+            val uri = runCatching {
+                val id = resources.getIdentifier(item.drawableName, "drawable", packageName)
+                val info = android.util.TypedValue()
+                resources.getValue(id, info, true)
+                val ext = info.string.toString().substringAfterLast('.').lowercase()
+                require(ext in setOf("jpg", "jpeg", "png", "webp"))
+                val dir = java.io.File(cacheDir, "picked-art").apply { mkdirs() }
+                val file = java.io.File(dir, "${item.drawableName}-$id.$ext")
+                if (!file.isFile) {
+                    val tmp = java.io.File.createTempFile("img", ".part", dir)
+                    try {
+                        resources.openRawResource(id).use { src -> tmp.outputStream().use { dst -> src.copyTo(dst) } }
+                        check(tmp.renameTo(file))
+                    } finally { tmp.delete() }
+                }
+                androidx.core.content.FileProvider.getUriForFile(this, "$packageName.updates", file)
+            }.getOrNull()
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed) {
+                    moving = false
+                    if (uri == null) android.widget.Toast.makeText(this, "Could not share artwork", android.widget.Toast.LENGTH_SHORT).show()
+                    else {
+                        setResult(RESULT_OK, android.content.Intent().apply {
+                            setDataAndType(uri, contentResolver.getType(uri))
+                            clipData = android.content.ClipData.newRawUri("Artwork", uri)
+                            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        })
+                        finish()
+                    }
+                }
+            }
+        }.start()
+    }
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -99,7 +136,7 @@ class WallpaperSettingsActivity : Activity() {
         setContentView(stage)
         savedOffset = state?.getInt("gallery_offset") ?: 0
         store = WallpaperSettingsStore(this)
-        store.ensureDefault()
+        if (!picking) store.ensureDefault()
         galleryTab = state?.getString("gallery_tab") ?: "static"
         val restored = state?.getString("design")?.let { id -> store.designs.firstOrNull { it.drawableName == id } }
         if (restored != null) {
@@ -174,7 +211,7 @@ class WallpaperSettingsActivity : Activity() {
         })
         if (selected == null) {
             val tabs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            listOf("static" to "Static", "animated" to "Animated", "tiles" to "Tiles").forEach { (key, title) ->
+            listOf("static" to "Static", "animated" to "Animated", "tiles" to "Tiles", "auto" to "Auto").filterNot { picking && it.first in listOf("animated","auto") }.forEach { (key, title) ->
                 tabs.addView(copyView().apply {
                     text = title
                     textSize = 16f
@@ -298,10 +335,24 @@ class WallpaperSettingsActivity : Activity() {
                 }
             }
         }
+        if (!picking) {
+            val id = item.drawableName
+            cell.addView(copyView().apply {
+                fun refresh() { text = if (id in playlist.ids) "✓ In playlist" else "+ Playlist" }
+                refresh(); textSize = 14f; gravity = android.view.Gravity.CENTER
+                minHeight = dp(46); background = panel(); setTextColor(uiTheme.accent); isFocusable = true
+                setOnClickListener {
+                    val items = playlist.ids
+                    playlist.update(if (id in items) items-id else items+id)
+                    refresh()
+                }
+            },LinearLayout.LayoutParams(-1,-2))
+        }
         return cell
     }
     private fun openDesign(item: BuiltInWallpaper, image: ImageView) {
         if (moving || selected != null) return
+        if (picking) { returnArtwork(item); return }
         moving = true
         origin = image
         gallery?.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
@@ -397,16 +448,114 @@ class WallpaperSettingsActivity : Activity() {
         animator?.start()
     }
 
+    private val playlist by lazy { WallpaperPlaylist(applicationContext) }
+    private fun showAuto(active: Boolean) {
+        val ids = playlist.ids
+        val running = active && playlist.enabled
+        label("Auto wallpaper", 23f)
+        label("Add your photos or tap + Playlist under any T.M. Wrath design. Choose at least two wallpapers. Photos stay on this device.")
+        button("+  Add photos from device") {
+            try {
+                startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    type = "image/*"; addCategory(Intent.CATEGORY_OPENABLE)
+                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                }, 42)
+            } catch (_: android.content.ActivityNotFoundException) { toast("No image picker available") }
+        }
+        button(if (playlist.shuffle) "Order  ·  Shuffle" else "Order  ·  In sequence") {
+            playlist.prefs.edit().putBoolean("shuffle",!playlist.shuffle).apply()
+            showGallery()
+        }
+        val options = linkedMapOf(1 to "1 minute",5 to "5 minutes",15 to "15 minutes",30 to "30 minutes",
+            60 to "1 hour", 180 to "3 hours",360 to "6 hours",720 to "12 hours",1440 to "1 day")
+        button("Change every  ·  ${options[playlist.minutes]}") {
+            android.app.AlertDialog.Builder(this).setTitle("Change every")
+                .setSingleChoiceItems(options.values.toTypedArray(), options.keys.indexOf(playlist.minutes)) { dialog, index ->
+                    playlist.setInterval(options.keys.elementAt(index)); dialog.dismiss(); showGallery()
+                }.show()
+        }
+        if (running) {
+            button("Pause rotation") { playlist.enable(false); showGallery() }
+            button("Next wallpaper") { playlist.advance(); showGallery() }
+        } else if (ids.size >= 2) {
+            button(if (active) "Start rotation" else "Preview and start rotation") {
+                val first = playlist.current?.takeIf { it in ids } ?: ids.first()
+                if (active) {
+                    playlist.select(first); playlist.enable(true); showGallery()
+                } else {
+                    draft = playlist.values(first).toMutableMap(); beginPreview(43)
+                }
+            }
+        }
+        label("Playlist  ·  ${ids.size}",22f)
+        if (ids.isEmpty()) label("Your playlist is empty.")
+        ids.forEachIndexed { index,id ->
+            val item = playlist.design(id)
+            val title = item?.title ?: "My photo"
+            val row = LinearLayout(this).apply { gravity = android.view.Gravity.CENTER_VERTICAL }
+            val thumb = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; background = panel(); clipToOutline = true }
+            row.addView(thumb,dp(54),dp(68))
+            val ticket = generation
+            previews.execute {
+                val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = 8; inScaled = false }
+                val bitmap = if (item == null) android.graphics.BitmapFactory.decodeFile(playlist.photo(id).path,opts)
+                    else android.graphics.BitmapFactory.decodeResource(resources,resources.getIdentifier(id,"drawable",packageName),opts)
+                runOnUiThread { if (generation == ticket) thumb.setImageBitmap(bitmap) else bitmap?.recycle() }
+            }
+            row.addView(copyView().apply {
+                text = "${index+1}.  $title" + if (active && playlist.current == id) "\nCurrent" else ""
+                setTextColor(uiTheme.text); textSize = 15f; setPadding(dp(10),0,0,0)
+            },LinearLayout.LayoutParams(0,-2,1f))
+            fun control(symbol: String, description: String, action: () -> Unit) {
+                row.addView(copyView().apply {
+                    text = symbol; textSize = 22f; gravity = android.view.Gravity.CENTER
+                    contentDescription = "$description $title ${index+1}"; setTextColor(uiTheme.accent)
+                    isFocusable = true
+                    setOnClickListener {
+                        savedOffset = galleryScroll?.scrollY ?: 0
+                        action(); showGallery()
+                    }
+                },dp(46),dp(52))
+            }
+            fun move(to: Int) = playlist.update(ids.toMutableList().apply { removeAt(index); add(to,id) })
+            if (index > 0) control("↑","Move up") { move(index-1) }
+            if (index < ids.lastIndex) control("↓","Move down") { move(index+1) }
+            control("×","Remove") { playlist.update(ids-id) }
+            list.addView(row,LinearLayout.LayoutParams(-1,-2).apply { bottomMargin = dp(10) })
+        }
+    }
+
+    private fun importPhotos(data: Intent) {
+        val uris = buildSet {
+            data.data?.let { add(it) }
+            data.clipData?.let { clips -> repeat(clips.itemCount) { clips.getItemAt(it).uri?.let { uri -> add(uri) } } }
+        }
+        if (uris.isEmpty()) return
+        toast("Adding photos…")
+        val queue = playlist
+        Thread {
+            val added = uris.mapNotNull(queue::importPhoto)
+            runOnUiThread {
+                queue.update(queue.ids + added)
+                if (!isDestroyed && !isFinishing) {
+                    toast("Added ${added.size} of ${uris.size} photos")
+                    if (galleryTab == "auto") showGallery()
+                }
+            }
+        }.start()
+    }
+
     private fun showGallery() {
         selected = null
-        page("Wallpapers")
+        page(if (picking) "Choose artwork" else "Wallpapers")
         val active = WallpaperManager.getInstance(this).wallpaperInfo?.packageName == packageName
         val themeName = when {
             uiTheme.linked && uiTheme.colorMatch -> "Elysium Home · Color Match"
             uiTheme.linked -> "Elysium Home"
             else -> "Silver"
         }
-        label(if (active) "Active on this device  /  $themeName" else "Preview only  /  $themeName")
+        label(if (picking) "Tap an image to share a copy" else if (active) "Active on this device  /  $themeName" else "Preview only  /  $themeName")
+        if (galleryTab == "auto") { showAuto(active); return }
         val sections = when (galleryTab) {
             "animated" -> listOf("Live designs" to WallpaperGalleryCatalog.animated.filter { it.animatedRenderer != BeastLava.ID || android.os.Build.VERSION.SDK_INT >= 33 })
             "tiles" -> listOf("Patterns" to WallpaperGalleryCatalog.tiles)
@@ -492,19 +641,25 @@ class WallpaperSettingsActivity : Activity() {
             })
         })
     }
-    private fun beginPreview() {
+    private fun beginPreview(request: Int = 31) {
         WallpaperSettingsStore.replace(pending,draft)
-        try { startActivityForResult(Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER).putExtra(WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT,ComponentName(this,ElysiumWallpaperService::class.java)),31) }
+        try { startActivityForResult(Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER).putExtra(WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT,ComponentName(this,ElysiumWallpaperService::class.java)),request) }
         catch (_: Exception) { pending.edit().clear().commit(); toast("This device does not provide a live wallpaper preview.") }
     }
     @Deprecated("Legacy Activity result bridge")
     override fun onActivityResult(requestCode: Int,resultCode: Int,data: Intent?) {
         super.onActivityResult(requestCode,resultCode,data)
-        if(requestCode != 31) return
+        if (requestCode == 42) {
+            if (resultCode == RESULT_OK && data != null) importPhotos(data)
+            return
+        }
+        if(requestCode != 31 && requestCode != 43) return
         if(resultCode == RESULT_OK && pending.contains("wallpaper_source_kind")) {
             val values = pending.all.filterValues { it != null }.mapValues { it.value!! }
+            playlist.enable(requestCode == 43)
             store.select(values)
-            (values["design_id"] as? String)?.let { store.save(it,values) }
+            if (requestCode == 31) (values["design_id"] as? String)?.let { store.save(it,values) }
+            else showGallery()
             toast("Wallpaper applied")
         }
         pending.edit().clear().commit()

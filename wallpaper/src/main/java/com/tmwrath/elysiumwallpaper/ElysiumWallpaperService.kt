@@ -65,7 +65,28 @@ class ElysiumWallpaperService : WallpaperService() {
             val pending = getSharedPreferences("wallpaper_pending", Context.MODE_PRIVATE)
             if (isPreview && pending.contains("wallpaper_source_kind")) pending else store.active
         }
-        private val renderPrefs get() = prefs
+        // Keep each image paired with its own layout and renderer during a playlist swap.
+        private fun snapshot(): SharedPreferences = object : SharedPreferences by prefs {
+            private val values = prefs.all
+            override fun getString(key: String?, defValue: String?) = values[key] as? String ?: defValue
+            override fun getInt(key: String?, defValue: Int) = values[key] as? Int ?: defValue
+            override fun getBoolean(key: String?, defValue: Boolean) = values[key] as? Boolean ?: defValue
+        }
+        private var displayed: SharedPreferences? = null
+        private var outgoing: Bitmap? = null
+        private var oldStyle: SharedPreferences? = null
+        private var fadeStart = 0L
+        private val fadeFrame = android.view.Choreographer.FrameCallback {
+            if (visible && !engineDestroyed && outgoing != null) drawFrame()
+        }
+        private fun finishFade() {
+            clock.removeFrameCallback(fadeFrame)
+            outgoing?.recycle()
+            outgoing = null
+            oldStyle = null
+        }
+        private var drawingStyle: SharedPreferences? = null
+        private val renderPrefs get() = drawingStyle ?: prefs
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         private val dockPaint = Paint(Paint.ANTI_ALIAS_FLAG)
         private var source: Bitmap? = null
@@ -92,6 +113,19 @@ class ElysiumWallpaperService : WallpaperService() {
         private val decodeExecutor = Executors.newSingleThreadExecutor { runnable ->
             Thread(runnable, "ElysiumWallpaperDecode").apply { priority = Thread.NORM_PRIORITY - 1 }
         }
+        private val playlist by lazy { WallpaperPlaylist(this@ElysiumWallpaperService) }
+        private val rotate = object : Runnable {
+            override fun run() {
+                stateHandler.removeCallbacks(this)
+                if (visible && !isPreview && !engineDestroyed) {
+                    playlist.tick()?.let { stateHandler.postDelayed(this,it) }
+                }
+            }
+        }
+        private val scheduleChanged = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+            stateHandler.removeCallbacks(rotate)
+            if (visible && !engineDestroyed) stateHandler.post(rotate)
+        }
         private val decodeGeneration = AtomicInteger()
         private var pendingDecodeUri: String? = null
         private var engineDestroyed = false
@@ -117,6 +151,7 @@ class ElysiumWallpaperService : WallpaperService() {
             setOffsetNotificationsEnabled(true)
             setTouchEventsEnabled(false)
             prefs.registerOnSharedPreferenceChangeListener(this)
+            if (!isPreview) playlist.prefs.registerOnSharedPreferenceChangeListener(scheduleChanged)
             deviceLocked = isKeyguardLocked()
             val stateFilter = IntentFilter().apply {
                 addAction(Intent.ACTION_SCREEN_OFF)
@@ -136,6 +171,7 @@ class ElysiumWallpaperService : WallpaperService() {
         }
 
         override fun onDestroy() {
+            if (!isPreview) playlist.prefs.unregisterOnSharedPreferenceChangeListener(scheduleChanged)
             prefs.unregisterOnSharedPreferenceChangeListener(this)
             if (stateReceiverRegistered) {
                 runCatching { this@ElysiumWallpaperService.unregisterReceiver(stateReceiver) }
@@ -147,6 +183,7 @@ class ElysiumWallpaperService : WallpaperService() {
             decodeGeneration.incrementAndGet()
             pendingDecodeUri = null
             decodeExecutor.shutdownNow()
+            finishFade()
             edenAuraRenderer.recycle()
             source?.recycle()
             source = null
@@ -156,6 +193,8 @@ class ElysiumWallpaperService : WallpaperService() {
 
         override fun onVisibilityChanged(isVisible: Boolean) {
             visible = isVisible
+            if (!visible) finishFade()
+            rotate.run()
             clock.removeFrameCallback(lavaFrame)
             stateHandler.removeCallbacks(edenAuraFrame)
             if (isVisible) {
@@ -216,7 +255,9 @@ class ElysiumWallpaperService : WallpaperService() {
                 renderPrefs.getString(WallpaperTargetPolicy.LOCK_URI_KEY, null),
                 renderPrefs.getString(WallpaperTargetPolicy.SPECIAL_LOCKED_URI_KEY, null)
             )
+            if (deviceLocked || !visible) finishFade()
             if (requestedUri == sourceUri) {
+                displayed = snapshot()
                 // The request reverted to what is already on screen — drop any in-flight decode.
                 if (pendingDecodeUri != null) {
                     decodeGeneration.incrementAndGet()
@@ -227,12 +268,15 @@ class ElysiumWallpaperService : WallpaperService() {
             if (requestedUri == null) {
                 decodeGeneration.incrementAndGet()
                 pendingDecodeUri = null
+                finishFade()
+                displayed = null
                 source?.recycle()
                 source = null
                 sourceUri = null
                 return
             }
             if (requestedUri == pendingDecodeUri) return
+            finishFade()
             pendingDecodeUri = requestedUri
             val generation = decodeGeneration.incrementAndGet()
             decodeExecutor.execute {
@@ -242,9 +286,17 @@ class ElysiumWallpaperService : WallpaperService() {
                     pendingDecodeUri = null
                     if (replacement == null) return@post
                     val previous = source
+                    val nextStyle = snapshot()
+                    if (visible && !isPreview && !deviceLocked && previous != null &&
+                        nextStyle.getBoolean("playlist_change", false) &&
+                        displayed?.getString("design_id", null) != nextStyle.getString("design_id", null)) {
+                        outgoing = previous
+                        oldStyle = displayed
+                        fadeStart = android.os.SystemClock.uptimeMillis()
+                    } else previous?.recycle()
+                    displayed = nextStyle
                     source = replacement
                     sourceUri = requestedUri
-                    previous?.recycle()
                     if (Build.VERSION.SDK_INT >= 27) notifyColorsChanged()
                     drawFrame(force = true)
                 }
@@ -335,13 +387,32 @@ class ElysiumWallpaperService : WallpaperService() {
                 }
             }.getOrNull() ?: return
             try {
-                render(canvas)
+                val old = outgoing
+                val alpha = Rotation.outgoingAlpha(android.os.SystemClock.uptimeMillis() - fadeStart)
+                if (old != null && alpha > 0) {
+                    drawingStyle = oldStyle
+                    render(canvas, old, false)
+                    val layer = canvas.saveLayerAlpha(null, 255 - alpha)
+                    try {
+                        drawingStyle = displayed
+                        render(canvas, source, false)
+                    } finally {
+                        canvas.restoreToCount(layer)
+                    }
+                    clock.removeFrameCallback(fadeFrame)
+                    clock.postFrameCallback(fadeFrame)
+                } else {
+                    if (old != null) finishFade()
+                    drawingStyle = displayed
+                    render(canvas, source, true)
+                }
             } finally {
+                drawingStyle = null
                 runCatching { surfaceHolder.unlockCanvasAndPost(canvas) }
             }
         }
 
-        private fun render(canvas: Canvas) {
+        private fun render(canvas: Canvas, image: Bitmap?, schedule: Boolean) {
             canvas.drawColor(Color.BLACK)
             val metrics = wallpaperDisplayMetrics()
             val viewport = WallpaperViewportLayout.currentViewport(
@@ -366,19 +437,19 @@ class ElysiumWallpaperService : WallpaperService() {
                 lamp.draw(canvas,viewportLeft,viewportTop,viewportWidth,viewportHeight,elapsed,
                     renderPrefs.getInt("theme_accent", BeastLava.COLOR))
                 clock.removeFrameCallback(lavaFrame)
-                if (visible) clock.postFrameCallback(lavaFrame)
+                if (visible && schedule) clock.postFrameCallback(lavaFrame)
                 return
             }
             if (isEdenAura()) {
                 if (edenAuraStartNs == 0L) edenAuraStartNs = System.nanoTime()
                 val time = if (visible) (System.nanoTime() - edenAuraStartNs) / 1_000_000_000f else EdenAuraContract.STATIC_TIME_SECONDS
                 edenAuraRenderer.render(canvas, viewportLeft, viewportTop, viewportWidth, viewportHeight, time, resources.displayMetrics.density, renderPrefs.getInt("theme_accent", ThemeAccentPalette.colors.first()))
-                if (visible) { stateHandler.removeCallbacks(edenAuraFrame); stateHandler.postDelayed(edenAuraFrame, EdenAuraContract.FRAME_MS) }
+                if (visible && schedule) { stateHandler.removeCallbacks(edenAuraFrame); stateHandler.postDelayed(edenAuraFrame, EdenAuraContract.FRAME_MS) }
                 
                 return
             }
 
-            source?.let { bitmap ->
+            image?.let { bitmap ->
                 val special = isSpecialWallpaper()
                 if (!special && renderPrefs.getBoolean("wallpaper_tile", false)) {
                     drawTiledWallpaper(canvas, bitmap, viewportLeft, viewportTop, viewportWidth, viewportHeight)

@@ -138,11 +138,31 @@ class WritingsActivity : PortfolioActivity() {
 
     private fun closeReader() { stopReading(); book.turn(false) }
     private var narration: android.media.MediaPlayer? = null
-    private var listen: TextView? = null
+    private lateinit var reader: ScrollView
+    private lateinit var tracker: ReadAlong
+    internal lateinit var dock: LinearLayout
+    private lateinit var pause: TextView
+    private lateinit var follow: TextView
+    private var following = true
+    private fun setFollow(enabled: Boolean) {
+        following = enabled
+        follow.text = if (enabled) "Following" else "Follow text"
+        follow.isSelected = enabled
+        if (enabled) narration?.let { tracker.show(it.currentPosition) } else tracker.clear()
+    }
+    private val tick = object : Runnable {
+        override fun run() {
+            val player = narration ?: return
+            if (following) tracker.show(player.currentPosition)
+            if (player.isPlaying) dock.postDelayed(this, 50)
+        }
+    }
     private fun stopReading() {
+        dock.removeCallbacks(tick)
+        tracker.clear()
+        dock.visibility = View.GONE
         narration?.release()
         narration = null
-        listen?.text = "Listen"
     }
     override fun onStop() {
         stopReading()
@@ -153,15 +173,22 @@ class WritingsActivity : PortfolioActivity() {
             val player = narration ?: android.media.MediaPlayer().also { p ->
                 narration = p
                 assets.openFd("books/is-just-words.mp3").use { p.setDataSource(it.fileDescriptor, it.startOffset, it.length) }
-                p.setOnCompletionListener { stopReading() }
-                p.setOnErrorListener { _, _, _ -> stopReading(); true }
+                p.setOnCompletionListener { if (it === narration) stopReading() }
+                p.setOnErrorListener { failed, _, _ -> if (failed === narration) stopReading(); true }
                 p.prepare()
             }
-            if (offset >= 0) player.seekTo(offset)
+            dock.removeCallbacks(tick)
+            dock.visibility = View.VISIBLE
+            if (offset >= 0) {
+                tracker.clear()
+                player.seekTo(offset)
+                if (following) tracker.show(offset)
+            }
             if (offset < 0 && player.isPlaying) {
-                player.pause(); listen?.text = "Resume"
+                player.pause(); pause.text = "Resume"
             } else {
-                player.start(); listen?.text = "Pause"
+                player.start(); pause.text = "Pause"
+                dock.post(tick)
             }
         } catch (e: Exception) {
             stopReading()
@@ -169,24 +196,41 @@ class WritingsActivity : PortfolioActivity() {
         }
     }
     internal fun readerCanvas(): ScrollView {
+        val spoken = mutableListOf<TextView>()
+        fun passage(value: String, size: Int, ink: Int = SILVER) = copy(value,size,ink).also { spoken.add(it) }
         val page = pageColumn()
         page.gravity = Gravity.START
         page.addView(bookAction("‹  Writings") { closeReader() })
         val chapters = assets.open("books/is-just-words.txt").bufferedReader().use { it.readText() }.split("\n\n\n")
-        page.addView(copy("...is just words",32).apply { setPadding(0,px(24),0,px(6)) })
-        page.addView(copy("Tyler Melton",20))
+        page.addView(passage("...is just words",32).apply { setPadding(0,px(24),0,px(6)) })
+        page.addView(passage("Tyler Melton",20))
         page.addView(copy("© T.M. Wrath - Tyler Melton · First Edition",15,MUTED).apply { setPadding(0,px(8),0,px(16)) })
-        listen = bookAction("Listen") { playSection() }
-        page.addView(listen)
+        page.addView(bookAction("Read along") { setFollow(true); playSection(0) })
+        page.addView(bookAction("Listen") { setFollow(false); playSection(0) })
         val starts = intArrayOf(0, 4389, 16431, 28532, 110314, 169111, 224535, 272105, 302172, 311823)
         val names = listOf("Book title", "Dedication", "Introduction") + chapters.drop(1).map { it.substringBefore('\n') } + listOf("Thank you", "About the author")
-        page.addView(bookAction("Select section") {
-            android.app.AlertDialog.Builder(this).setTitle("Listen from").setItems(names.toTypedArray()) { _, i -> playSection(starts[i]) }.show()
-        })
+        fun chooseSection() {
+            android.app.AlertDialog.Builder(this).setTitle("Listen from").setItems(names.toTypedArray()) { _, i ->
+                setFollow(true); playSection(starts[i])
+            }.show()
+        }
+        page.addView(bookAction("Select section") { chooseSection() })
+        dock = LinearLayout(this).apply {
+            visibility = View.GONE
+            setBackgroundColor(0xff18181c.toInt())
+            fun control(label: String, weight: Float, tap: () -> Unit) = bookAction(label,tap).also {
+                it.textSize = 16f
+                addView(it, LinearLayout.LayoutParams(0,-2,weight))
+            }
+            pause = control("Pause",1f) { playSection() }
+            follow = control("Following",1.25f) { setFollow(!following) }
+            control("Section",1f) { chooseSection() }
+            control("Stop",.75f) { stopReading() }
+        }
         page.addView(copy("Contents",24).apply { setPadding(0,px(24),0,px(10)) })
         page.addView(copy(names.drop(1).joinToString("  ·  "),17,MUTED).apply { setLineSpacing(0f,1.35f) })
         val dedication = assets.open("books/dedication.txt").bufferedReader().use { it.readText() }.trim().split("\n\n")
-        page.addView(copy("Dedication",28).apply {
+        page.addView(passage("Dedication",28).apply {
             gravity = Gravity.CENTER
             setPadding(0,px(40),0,px(18))
         },-1,-2)
@@ -194,7 +238,7 @@ class WritingsActivity : PortfolioActivity() {
             LinearLayout.LayoutParams(px(42),px(1)).apply { gravity = Gravity.CENTER_HORIZONTAL })
         dedication.forEachIndexed { i, part ->
             val last = i == dedication.lastIndex
-            page.addView(copy(part, if (last) 23 else 20).apply {
+            page.addView(passage(part, if (last) 23 else 20).apply {
                 gravity = Gravity.CENTER
                 if (!last) setTypeface(typeface, Typeface.ITALIC)
                 setLineSpacing(0f,1.3f)
@@ -203,7 +247,7 @@ class WritingsActivity : PortfolioActivity() {
             },-1,-2)
         }
         page.addView(line(),-1,1)
-        page.addView(copy(chapters.first(),20).apply {
+        page.addView(passage(chapters.first(),20).apply {
             gravity = Gravity.CENTER
             setPadding(0,px(32),0,px(42))
             setLineSpacing(0f,1.38f)
@@ -214,24 +258,24 @@ class WritingsActivity : PortfolioActivity() {
             val (title, subtitle, body) = chapter.split('\n', limit = 3)
             page.addView(line(),-1,1)
             page.addView(copy(numerals[index],17,MUTED).apply { setPadding(0,px(36),0,0) })
-            page.addView(copy(title,28).apply { setPadding(0,px(8),0,px(6)) })
-            if (subtitle.isNotBlank()) page.addView(copy(subtitle,18,MUTED))
+            page.addView(passage(title,28).apply { setPadding(0,px(8),0,px(6)) })
+            if (subtitle.isNotBlank()) page.addView(passage(subtitle,18,MUTED))
             val prose = body.trim().removeSuffix("... is just words").trimEnd()
             val close = if (title == "End") prose.substringAfterLast("\n\n", "") else ""
             val text = if (close.isEmpty()) prose else prose.substringBeforeLast("\n\n").replace("\nI sit and remain", "\n\nI sit and remain")
-            page.addView(copy(text,20).apply {
+            page.addView(passage(text,20).apply {
                 setPadding(0,px(26),0,px(42))
                 setLineSpacing(0f,1.38f)
                 setTextIsSelectable(true)
             })
-            if (close.isNotEmpty()) page.addView(copy(close,20).apply {
+            if (close.isNotEmpty()) page.addView(passage(close,20).apply {
                 gravity = Gravity.CENTER
                 setPadding(0,px(64),0,px(64))
                 setLineSpacing(0f,1.38f)
                 setTextIsSelectable(true)
             }, -1, -2)
         }
-        page.addView(copy("... is just words", 24).apply {
+        page.addView(passage("... is just words", 24).apply {
             gravity = Gravity.CENTER
             setTypeface(typeface, Typeface.ITALIC)
             setPadding(0,px(88),0,px(88))
@@ -245,7 +289,7 @@ class WritingsActivity : PortfolioActivity() {
         }, -1, px(216))
         val outro = assets.open("books/outro.txt").bufferedReader().use { it.readText() }.trim().split("\n\n")
         outro.forEachIndexed { i, part ->
-            page.addView(copy(part, if (i == 0) 21 else 19).apply {
+            page.addView(passage(part, if (i == 0) 21 else 19).apply {
                 gravity = Gravity.CENTER
                 setLineSpacing(0f, 1.25f)
                 if (i == 2) setTypeface(typeface, Typeface.ITALIC)
@@ -254,9 +298,9 @@ class WritingsActivity : PortfolioActivity() {
             }, -1, -2)
         }
         page.addView(line(), -1, 1)
-        page.addView(copy("About the author",28).apply { setPadding(0,px(36),0,px(24)) })
+        page.addView(passage("About the author",28).apply { setPadding(0,px(36),0,px(24)) })
         val bio = assets.open("books/about.txt").bufferedReader().use { it.readText() }
-        page.addView(copy(bio,20).apply { setLineSpacing(0f,1.38f); setTextIsSelectable(true); setPadding(0,0,0,px(32)) })
+        page.addView(passage(bio,20).apply { setLineSpacing(0f,1.38f); setTextIsSelectable(true); setPadding(0,0,0,px(32)) })
         fun website() {
             try { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://tmwrath.com/"))) }
             catch (_: android.content.ActivityNotFoundException) { Toast.makeText(this,"tmwrath.com",Toast.LENGTH_SHORT).show() }
@@ -268,17 +312,23 @@ class WritingsActivity : PortfolioActivity() {
             setOnClickListener { website() }
         }, -1, px(156))
         page.addView(copy("tmwrath.com",19).apply { gravity = Gravity.CENTER; setPadding(0,px(10),0,px(20)); setOnClickListener { website() } }, -1, -2)
-        page.addView(copy("Once again the plate is empty.......",19).apply {
+        page.addView(passage("Once again the plate is empty.......",19).apply {
             gravity = Gravity.CENTER; setTypeface(typeface, Typeface.ITALIC); setPadding(0,px(40),0,px(64))
         }, -1, -2)
         page.addView(bookAction("‹  Writings") { closeReader() })
         page.addView(line(), -1, 1)
-        return ScrollView(this).apply {
+        reader = ScrollView(this).apply {
             id = R.id.book_reader
             isFillViewport = true
             isVerticalScrollBarEnabled = false
             addView(page)
         }
+        tracker = ReadAlong(reader, spoken)
+        reader.setOnTouchListener { _, event ->
+            if (event.actionMasked == android.view.MotionEvent.ACTION_MOVE && following && narration != null) setFollow(false)
+            false
+        }
+        return reader
     }
 
     fun wordsActions(): LinearLayout {
@@ -497,6 +547,7 @@ abstract class PortfolioActivity : UpdateHost() {
             book
         } else shelf
         root.addView(body, LinearLayout.LayoutParams(-1,0,1f))
+        if (this is WritingsActivity) root.addView(dock,-1,-2)
         setContentView(root)
     }
 }

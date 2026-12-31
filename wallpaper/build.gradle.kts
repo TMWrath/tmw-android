@@ -9,8 +9,8 @@ android {
         applicationId = "com.tmwrath.tmw"
         minSdk = 24
         targetSdk = 35
-        versionCode = 29
-        versionName = "0.1.8-beta.3"
+        versionCode = 30
+        versionName = "0.1.8-beta.4"
     }
     providers.environmentVariable("TMW_DEBUG_KEYSTORE").orNull?.let { path ->
         signingConfigs.getByName("debug") { storeFile = file(path) }

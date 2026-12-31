@@ -11,7 +11,14 @@
         <package android:name="com.tmwrath.elysiumhome" />
         <provider android:authorities="com.tmwrath.elysiumhome.theme" /></queries>
     <application android:allowBackup="false" android:label="T.M. Wrath" android:icon="@drawable/ic_wallpaper" android:roundIcon="@drawable/ic_wallpaper" android:theme="@style/WallpaperTheme">
-        <activity android:name=".WallpaperSettingsActivity" android:exported="true" />
+        <activity android:name=".WallpaperSettingsActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.GET_CONTENT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.OPENABLE" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+        </activity>
         <activity android:name=".AppUpdatesActivity" android:exported="false" />
         <activity android:name=".MusicActivity" android:exported="false" />
         <activity android:name=".WritingsActivity" android:exported="false" />
