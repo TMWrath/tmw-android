@@ -466,11 +466,10 @@ class WallpaperSettingsActivity : Activity() {
             playlist.prefs.edit().putBoolean("shuffle",!playlist.shuffle).apply()
             showGallery()
         }
-        val options = linkedMapOf(1 to "1 minute",5 to "5 minutes",15 to "15 minutes",30 to "30 minutes",
-            60 to "1 hour", 180 to "3 hours",360 to "6 hours",720 to "12 hours",1440 to "1 day")
-        button("Change every  ·  ${options[playlist.minutes]}") {
+        val options = Rotation.options
+        button("Change every  ·  ${options[playlist.seconds]}") {
             android.app.AlertDialog.Builder(this).setTitle("Change every")
-                .setSingleChoiceItems(options.values.toTypedArray(), options.keys.indexOf(playlist.minutes)) { dialog, index ->
+                .setSingleChoiceItems(options.values.toTypedArray(), options.keys.indexOf(playlist.seconds)) { dialog, index ->
                     playlist.setInterval(options.keys.elementAt(index)); dialog.dismiss(); showGallery()
                 }.show()
         }

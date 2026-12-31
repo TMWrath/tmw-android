@@ -237,9 +237,13 @@ class ElysiumWallpaperService : WallpaperService() {
         }
 
         override fun onSharedPreferenceChanged(sharedPreferences: SharedPreferences, key: String?) {
-            if (Build.VERSION.SDK_INT >= 27) notifyColorsChanged()
             stateHandler.removeCallbacks(edenAuraFrame)
             reloadSource()
+            // Android throttles notifications. Never spend the first one on the old bitmap.
+            if (pendingDecodeUri != null) return
+            if (Build.VERSION.SDK_INT >= 27 && key == "theme_accent" && (isLava() || isEdenAura())) {
+                notifyColorsChanged()
+            }
             drawFrame()
         }
 
@@ -270,6 +274,7 @@ class ElysiumWallpaperService : WallpaperService() {
                 pendingDecodeUri = null
                 finishFade()
                 displayed = null
+                bitmapColors = null
                 source?.recycle()
                 source = null
                 sourceUri = null
@@ -281,6 +286,10 @@ class ElysiumWallpaperService : WallpaperService() {
             val generation = decodeGeneration.incrementAndGet()
             decodeExecutor.execute {
                 val replacement = decodeWallpaper(requestedUri)
+                // Quantize off the UI thread, before the first crossfade frame.
+                val colors = if (Build.VERSION.SDK_INT >= 27 && replacement != null) {
+                    runCatching { android.app.WallpaperColors.fromBitmap(replacement) }.getOrNull()
+                } else null
                 stateHandler.post {
                     if (generation != decodeGeneration.get() || engineDestroyed) { replacement?.recycle(); return@post }
                     pendingDecodeUri = null
@@ -294,6 +303,7 @@ class ElysiumWallpaperService : WallpaperService() {
                         oldStyle = displayed
                         fadeStart = android.os.SystemClock.uptimeMillis()
                     } else previous?.recycle()
+                    bitmapColors = colors
                     displayed = nextStyle
                     source = replacement
                     sourceUri = requestedUri
@@ -302,6 +312,8 @@ class ElysiumWallpaperService : WallpaperService() {
                 }
             }
         }
+
+        private var bitmapColors: android.app.WallpaperColors? = null
 
         override fun onComputeColors(): android.app.WallpaperColors? {
             if (Build.VERSION.SDK_INT < 27) return null
@@ -312,7 +324,7 @@ class ElysiumWallpaperService : WallpaperService() {
                     Color.valueOf(renderPrefs.getInt("theme_accent", ThemeAccentPalette.colors.first())),
                     Color.valueOf(Color.BLACK), null)
             }
-            return source?.let { android.app.WallpaperColors.fromBitmap(it) }
+            return bitmapColors
         }
 
         private fun decodeWallpaper(uriText: String): Bitmap? = runCatching {

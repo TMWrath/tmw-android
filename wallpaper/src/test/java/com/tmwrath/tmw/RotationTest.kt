@@ -3,6 +3,14 @@ import org.junit.Test
 import org.junit.Assert.*
 
 class RotationTest {
+    @Test fun halfMinuteIsDistinctFromLegacyMinutes() {
+        assertEquals("30 seconds", Rotation.options[30])
+        assertEquals(30_000L, Rotation.intervalMs(30, 1))
+        assertEquals(60_000L, Rotation.intervalMs(null, 1))
+        assertEquals(1_800_000L, Rotation.intervalMs(null, 30))
+        assertEquals(86_400_000L, Rotation.intervalMs(null, 1440))
+        assertEquals(3_600_000L, Rotation.intervalMs(0, 60))
+    }
     @Test fun dissolveIsSmoothAndFinishes() {
         val alpha = (-1L..901L).map { Rotation.outgoingAlpha(it) }
         assertEquals(255, alpha.first())
